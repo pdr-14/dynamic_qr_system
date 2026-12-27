@@ -1,39 +1,76 @@
 <div align="center">
 
-<img src="app/static/favicon.svg" width="64" height="64" alt="Dynamic QR logo" />
+<img src="app/static/favicon.svg" width="72" height="72" alt="Dynamic QR logo" />
 
 # Dynamic QR
 
-**Self-hosted dynamic QR codes and short links. One small Python app, one SQLite file.**
+**Dynamic QR codes and short links on your own server.**<br/>
+One small Python app. One SQLite file. Zero lock-in.
 
-Print a QR code once, change where it points whenever you like. Shorten links, track clicks, design QR codes with gradients and logos, all on your own server.
+[![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-18181b?style=flat-square&logo=python&logoColor=white)](#quick-start)
+[![FastAPI](https://img.shields.io/badge/FastAPI-18181b?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+[![Vue 3](https://img.shields.io/badge/Vue_3-18181b?style=flat-square&logo=vuedotjs&logoColor=white)](https://vuejs.org)
+[![SQLite](https://img.shields.io/badge/SQLite-18181b?style=flat-square&logo=sqlite&logoColor=white)](https://sqlite.org)
 
 [Features](#features) · [Quick start](#quick-start) · [Deploy](#deploy) · [Configuration](#configuration) · [API](#api)
+
+<br/>
 
 ![QR codes dashboard](docs/screenshots/qr-codes-dark.png)
 
 </div>
 
+<br/>
+
+## Why
+
+Print a QR code once and change where it points whenever you like. No subscriptions, no per-scan limits, and no third party between you and your visitors.
+
+| | |
+| --- | --- |
+| **Tiny** | FastAPI, SQLite and a prebuilt Vue UI. No Redis, no Postgres, no Node on the server. |
+| **Private** | No cookies, no third-party scripts, no visitor IPs stored by default. |
+| **Portable** | Docker, VPS, Render, Railway, or plain cPanel shared hosting over SFTP. |
+| **Yours** | All data lives in a single folder you can copy and back up. |
+
 ## Features
 
-- **Dynamic QR codes**: the code encodes a short link, so you can change the destination after printing.
-- **Choose what the QR contains**: the short link (default: editable and tracked) or the destination URL itself (static: scans never touch your server).
-- **URL shortener**: custom or auto-generated slugs, copy in one click, turn any short link into a QR code.
-- **QR designer** with live preview:
-  - Body shapes: square, rounded or dots. Eye frames and eye balls: square, rounded or circle.
-  - Solid, linear-gradient or radial-gradient colours, with a separate colour for the eyes.
-  - Logo upload in the centre (error correction switches to H automatically so codes still scan).
-  - Custom background or fully transparent.
-  - Six presets to start from; built-in scan warnings for low contrast or inverted colours.
-  - Download as **PNG** (up to 4096 px) or **SVG**.
-- **Analytics**: total and per-day clicks, devices, operating systems, browsers and referrers. Bots and link-preview crawlers are filtered out.
-- **Privacy-friendly**: no visitor IPs stored unless you turn it on, no third-party scripts, no cookies.
-- **Doesn't leak your server address**: links use your `BASE_URL` domain, the dashboard warns you if codes would contain a raw IP or `localhost`, and responses don't advertise the server software.
-- **Change the admin password** from the dashboard.
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Dynamic QR codes
+The code encodes a short link, so you can change the destination after printing. Or choose **Destination URL** to encode the final address directly (static, never touches your server).
+
+### Short links
+Custom or auto-generated slugs, one-click copy, and turn any short link into a QR code.
+
+### Analytics
+Total and per-day clicks, devices, operating systems, browsers and referrers. Bots and link-preview crawlers are filtered out.
+
+</td>
+<td width="50%" valign="top">
+
+### QR designer
+Live preview, with:
+- Square, rounded or dot body; square, rounded or circle eyes
+- Solid, linear or radial gradient colours, plus a separate eye colour
+- Centre logo (error correction switches to H automatically)
+- Custom or transparent background, six presets
+- Scan warnings for low contrast or inverted colours
+- Export **PNG** (up to 4096 px) or **SVG**
+
+</td>
+</tr>
+</table>
+
+- **Doesn't leak your server address.** Links use your public domain, the dashboard warns if codes would contain a raw IP or `localhost`, and responses don't advertise the server software.
+- **Settings page.** Theme (system, light or dark), public address and admin password, all from the dashboard. Responsive down to phone width.
 - **Pause** a link or QR code without deleting it.
-- **Settings page**: theme (system, light or dark, zinc palette), public address and admin password, all changeable from the dashboard. Responsive down to phone width.
 - **REST API** with interactive docs at `/api/docs`.
-- **Runs anywhere**: a VPS, Docker, Render, Railway, or plain SFTP/cPanel shared hosting. No Redis, no Postgres, no build step on the server.
+
+<div align="center">
 
 | Designer | Analytics |
 | --- | --- |
@@ -41,13 +78,15 @@ Print a QR code once, change where it points whenever you like. Shorten links, t
 | **Short links (light theme)** | **Mobile** |
 | ![Short links](docs/screenshots/short-links-light.png) | <img src="docs/screenshots/mobile-dark.png" width="260" alt="Mobile view" /> |
 
+</div>
+
 ## Quick start
 
 You need **Python 3.10+**. The frontend is already built and committed in `app/static`, so Node is only needed if you change the UI.
 
 ```bash
-git clone https://github.com/<you>/dynamic-qr.git
-cd dynamic-qr
+git clone https://github.com/pdr-14/dynamic_qr_system.git
+cd dynamic_qr_system
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -65,7 +104,8 @@ All data lives in `DATA_DIR` (default `./data`): the SQLite database, uploaded l
 
 Set `BASE_URL` to your public address (for example `https://go.example.com`) so that QR codes and short links use the right domain.
 
-### Docker
+<details open>
+<summary><b>🐳 Docker</b></summary>
 
 ```bash
 ADMIN_PASSWORD=change-me BASE_URL=https://go.example.com docker compose up -d
@@ -79,11 +119,14 @@ docker run -d -p 8000:8000 -v $(pwd)/data:/data \
   -e ADMIN_PASSWORD=change-me -e BASE_URL=https://go.example.com dynamic-qr
 ```
 
-### VPS (systemd + nginx)
+</details>
+
+<details>
+<summary><b>🖥️ VPS (systemd + nginx)</b></summary>
 
 ```bash
 sudo useradd --system --create-home --home-dir /opt/dynamic-qr dynamicqr
-sudo -u dynamicqr git clone https://github.com/<you>/dynamic-qr.git /opt/dynamic-qr/app
+sudo -u dynamicqr git clone https://github.com/pdr-14/dynamic_qr_system.git /opt/dynamic-qr/app
 cd /opt/dynamic-qr/app
 sudo -u dynamicqr python3 -m venv .venv
 sudo -u dynamicqr .venv/bin/pip install -r requirements.txt
@@ -129,7 +172,10 @@ server {
 
 The app listens on `127.0.0.1:8000` by default, so it is only reachable through nginx.
 
-### Render
+</details>
+
+<details>
+<summary><b>☁️ Render</b></summary>
 
 1. Push this repo to GitHub.
 2. In Render choose **New → Blueprint** and select the repo. [`render.yaml`](render.yaml) sets up the service, a 1 GB persistent disk at `/var/data`, and generates `ADMIN_PASSWORD` and `SECRET_KEY`.
@@ -138,14 +184,20 @@ The app listens on `127.0.0.1:8000` by default, so it is only reachable through 
 
 Persistent disks need a paid instance. On the free plan the database is wiped on every deploy.
 
-### Railway
+</details>
+
+<details>
+<summary><b>🚆 Railway</b></summary>
 
 1. **New Project → Deploy from GitHub repo**. Railway builds the [`Dockerfile`](Dockerfile) automatically.
 2. Add a **Volume** to the service, mounted at `/data`. Without it, data is lost on redeploy.
 3. Add variables: `ADMIN_PASSWORD`, `BASE_URL` (your Railway domain or custom domain).
 4. Under **Settings → Networking**, generate a domain.
 
-### Shared hosting (cPanel / SFTP only)
+</details>
+
+<details>
+<summary><b>📂 Shared hosting (cPanel / SFTP only)</b></summary>
 
 Works on hosts that offer **"Setup Python App"** (Phusion Passenger), which is common on cPanel. You don't need SSH or Node.
 
@@ -161,6 +213,8 @@ Works on hosts that offer **"Setup Python App"** (Phusion Passenger), which is c
 5. Click **Restart**.
 
 To update later, upload the changed files and click **Restart** again.
+
+</details>
 
 ## Configuration
 
@@ -279,7 +333,7 @@ passenger_wsgi.py  entry point for cPanel / Passenger
 
 ## Contributing
 
-Issues and pull requests are welcome. For bigger changes, please open an issue first to discuss the idea.
+Issues and pull requests are welcome. For bigger changes, please open an issue first to discuss the idea. If this project is useful to you, a ⭐ helps others find it.
 
 ## License
 
