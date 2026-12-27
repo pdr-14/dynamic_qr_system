@@ -17,7 +17,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 
 <template>
   <Teleport to="body">
-    <div class="backdrop" @mousedown.self="emit('close')">
+    <div class="backdrop" @pointerdown.self="emit('close')">
       <div class="dialog" role="dialog" aria-modal="true" :style="{ width }">
         <header class="row">
           <h2 class="grow truncate">{{ title }}</h2>
@@ -38,7 +38,8 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
   animation: fade 0.15s ease-out;
 }
 .dialog {
-  max-width: 100%; max-height: calc(100vh - 32px); overflow: auto;
+  max-width: 100%; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-lg); animation: rise 0.18s ease-out;
 }
