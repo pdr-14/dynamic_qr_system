@@ -1,0 +1,13 @@
+services:
+  dynamic-qr:
+    build: .
+    container_name: dynamic-qr
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-change-me}
+      BASE_URL: ${BASE_URL:-}
+      STORE_IP: ${STORE_IP:-false}
+    volumes:
+      - ./data:/data
