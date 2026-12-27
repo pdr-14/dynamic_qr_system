@@ -1,12 +1,15 @@
 """FastAPI application: admin API, QR rendering, redirects and the Vue frontend."""
+import hashlib
 import io
 import ipaddress
 import json
 import re
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -171,15 +174,41 @@ def get_link_row(conn: sqlite3.Connection, link_id: int) -> sqlite3.Row:
     return row
 
 
-def qr_response(data: str, style: QRStyle, fmt: str, size: int, filename: str | None = None) -> Response:
-    try:
+# Rendered images are cached in memory: list pages ask for the same thumbnails on
+# every visit and encoding a QR code (mask search) is the slow part.
+_QR_CACHE: "OrderedDict[str, tuple[bytes, str]]" = OrderedDict()
+_QR_CACHE_MAX = 300
+_QR_LOCK = threading.Lock()
+
+
+def _render_cached(data: str, style: QRStyle, fmt: str, size: int) -> tuple[bytes, str, str]:
+    key = hashlib.sha256(f"{fmt}|{size}|{data}|{style.model_dump_json()}".encode()).hexdigest()
+    with _QR_LOCK:
+        hit = _QR_CACHE.get(key)
+        if hit is not None:
+            _QR_CACHE.move_to_end(key)
+    if hit is None:
         if fmt == "svg":
-            body, media = render_svg(data, style, size), "image/svg+xml"
+            hit = (render_svg(data, style, size), "image/svg+xml")
         else:
-            body, media = render_png(data, style, size), "image/png"
+            hit = (render_png(data, style, size), "image/png")
+        with _QR_LOCK:
+            _QR_CACHE[key] = hit
+            while len(_QR_CACHE) > _QR_CACHE_MAX:
+                _QR_CACHE.popitem(last=False)
+    return hit[0], hit[1], f'"{key[:32]}"'
+
+
+def qr_response(data: str, style: QRStyle, fmt: str, size: int, filename: str | None = None,
+                request: Request | None = None) -> Response:
+    try:
+        body, media, etag = _render_cached(data, style, fmt, size)
     except ValueError as exc:  # e.g. data too long for a QR code
         raise HTTPException(400, str(exc)) from exc
-    headers = {"Cache-Control": "no-store"}
+    # Private cache that must revalidate: an unchanged code costs a 304, a changed one is re-sent.
+    headers = {"Cache-Control": "private, no-cache", "ETag": etag}
+    if request is not None and request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
     if filename:
         headers["Content-Disposition"] = f'attachment; filename="{filename}.{fmt}"'
     return Response(body, media_type=media, headers=headers)
@@ -440,7 +469,7 @@ def link_qr(
 ):
     row = get_link_row(conn, link_id)
     style = QRStyle.model_validate_json(row["qr_style"] or "{}")
-    return qr_response(qr_data(row, style, request), style, fmt, size, filename=f"qr-{row['slug']}")
+    return qr_response(qr_data(row, style, request), style, fmt, size, filename=f"qr-{row['slug']}", request=request)
 
 
 @app.post("/api/uploads", dependencies=auth_dep)

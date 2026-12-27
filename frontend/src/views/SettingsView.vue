@@ -88,7 +88,7 @@ async function changePassword() {
 
   <div class="sections">
     <!-- Appearance -->
-    <section class="card section">
+    <section class="card section wide">
       <header class="sec-head">
         <span class="sec-icon"><Icon name="palette" size="16" /></span>
         <div>
@@ -129,6 +129,11 @@ async function changePassword() {
           <strong class="mono">{{ serverInfo.base_url }}</strong>
           <p class="muted">{{ sourceNote }}</p>
         </div>
+
+        <p class="muted small hint">
+          QR codes contain the full short link, including this address. Codes already printed keep
+          the address they were made with, so they only keep working while that domain still points here.
+        </p>
 
         <p v-if="serverInfo?.exposes_server_address" class="notice small">
           <Icon name="alert" size="14" />
@@ -182,7 +187,11 @@ async function changePassword() {
 </template>
 
 <style scoped>
-.sections { display: grid; gap: 16px; max-width: 720px; }
+.sections { display: grid; gap: 16px; align-items: start; }
+@media (min-width: 900px) {
+  .sections { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sections > .wide { grid-column: 1 / -1; }
+}
 .section { padding: 22px 24px; display: grid; gap: 18px; }
 .sec-head { display: flex; gap: 14px; align-items: flex-start; }
 .sec-head h2 { font-size: 0.95rem; font-weight: 600; margin: 0; }
