@@ -39,7 +39,6 @@ async function submit() {
         <p v-if="error" class="error">{{ error }}</p>
         <button class="btn primary full" :disabled="busy || !password">{{ busy ? 'Signing in…' : 'Sign in' }}</button>
       </form>
-      <p class="muted small foot">Self-hosted · open source</p>
     </div>
   </div>
 </template>
@@ -52,5 +51,4 @@ async function submit() {
 .brand p { margin: 0; }
 .card { padding: 24px; }
 .full { width: 100%; height: 38px; }
-.foot { text-align: center; margin: 0; }
 </style>

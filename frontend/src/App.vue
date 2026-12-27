@@ -3,13 +3,10 @@ import { useRouter } from 'vue-router'
 import { auth } from './api'
 import { toasts } from './toast'
 import Icon from './components/Icon.vue'
-import { theme, toggleTheme } from './theme'
-import { ref, watch } from 'vue'
-import ChangePasswordDialog from './components/ChangePasswordDialog.vue'
+import { watch } from 'vue'
 import { loadServerInfo, serverInfo } from './server'
 
 const router = useRouter()
-const changingPassword = ref(false)
 
 // Re-check how the server is reached whenever someone signs in.
 watch(() => auth.token, (t) => t && loadServerInfo(true), { immediate: true })
@@ -37,30 +34,26 @@ function logout() {
       </nav>
       <span class="grow" />
       <a class="btn ghost sm hide-xs" href="api/docs" target="_blank" rel="noopener" title="API docs"><Icon name="code" size="14" /><span class="hide-xs">API</span></a>
-      <button class="btn ghost icon" :title="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" size="15" /></button>
-      <button class="btn ghost icon" title="Change password" aria-label="Change password" @click="changingPassword = true"><Icon name="key" size="15" /></button>
+      <RouterLink :to="{ name: 'settings' }" class="btn ghost icon" :class="{ on: $route.meta.section === 'settings' }" title="Settings" aria-label="Settings"><Icon name="settings" size="15" /></RouterLink>
       <button class="btn ghost sm" title="Log out" @click="logout"><Icon name="logout" size="14" /><span class="hide-xs">Log out</span></button>
     </div>
   </header>
 
-  <button v-if="!auth.token" class="btn icon theme-float" :title="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" :aria-label="theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'" @click="toggleTheme"><Icon :name="theme === 'dark' ? 'sun' : 'moon'" size="15" /></button>
-
-  <div v-if="auth.token && serverInfo?.exposes_server_address" class="exposure" role="alert">
+  <div v-if="auth.token && serverInfo?.exposes_server_address && $route.name !== 'settings'" class="exposure" role="alert">
     <div class="container exposure-inner">
       <Icon name="alert" size="15" />
       <span>
         Short links and QR codes currently use <strong class="mono">{{ serverInfo.base_url }}</strong>.
         Anyone who scans them sees this address, and the codes break if it changes.
-        Set <code>BASE_URL</code> to your domain (for example <code>https://go.example.com</code>) before printing.
+        Set your domain before printing.
       </span>
+      <RouterLink :to="{ name: 'settings' }" class="btn sm fix">Set address</RouterLink>
     </div>
   </div>
 
   <main class="container page">
     <RouterView />
   </main>
-
-  <ChangePasswordDialog v-if="changingPassword" @close="changingPassword = false" />
 
   <div class="toasts" aria-live="polite">
     <div v-for="t in toasts" :key="t.id" class="toast" :class="{ err: t.kind === 'err' }">
@@ -89,8 +82,9 @@ function logout() {
 .exposure-inner { display: flex; gap: 10px; align-items: flex-start; padding-top: 10px; padding-bottom: 10px; font-size: 0.8125rem; }
 .exposure-inner svg { color: var(--warn); margin-top: 2px; flex: none; }
 .exposure strong { font-weight: 500; word-break: break-all; }
-.exposure code { font-family: var(--mono); font-size: 0.78rem; padding: 1px 5px; border-radius: 4px; background: var(--soft); border: 1px solid var(--border); }
-.theme-float { position: fixed; top: 16px; right: 16px; z-index: 20; }
+.exposure-inner span { flex: 1; min-width: 0; }
+.exposure .fix { flex: none; margin: -4px 0; }
+.btn.icon.on { background: var(--soft); box-shadow: inset 0 0 0 1px var(--border); }
 .page { padding-top: 28px; padding-bottom: 72px; }
 @media (max-width: 640px) {
   .bar { gap: 10px; }

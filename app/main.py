@@ -85,8 +85,44 @@ def validate_slug(value: str) -> str:
     return value
 
 
+BASE_URL_KEY = "base_url"
+
+
+def saved_base_url() -> str:
+    """Public address set on the Settings page ('' when not set)."""
+    return db.get_setting(BASE_URL_KEY) or ""
+
+
+def base_url_source(request: Request) -> tuple[str, str]:
+    """(url, source): the Settings page wins, then the BASE_URL env var, then the request host."""
+    cached = getattr(request.state, "base_url", None)
+    if cached:
+        return cached
+    saved = saved_base_url()
+    if saved:
+        result = (saved, "settings")
+    elif config.BASE_URL:
+        result = (config.BASE_URL, "env")
+    else:
+        result = (str(request.base_url).rstrip("/"), "request")
+    request.state.base_url = result  # one lookup per request, even for long lists
+    return result
+
+
 def base_url(request: Request) -> str:
-    return config.BASE_URL or str(request.base_url).rstrip("/")
+    return base_url_source(request)[0]
+
+
+def normalize_base_url(value: str) -> str:
+    value = value.strip().rstrip("/")
+    parsed = urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ValueError("Use a full address such as https://go.example.com")
+    if parsed.query or parsed.fragment or parsed.username or parsed.password:
+        raise ValueError("The address can't contain a query, fragment or login")
+    if len(value) > 255:
+        raise ValueError("The address is too long")
+    return value
 
 
 def exposes_server_address(url: str) -> bool:
@@ -153,6 +189,15 @@ def qr_response(data: str, style: QRStyle, fmt: str, size: int, filename: str | 
 
 class LoginIn(BaseModel):
     password: str
+
+
+class BaseUrlIn(BaseModel):
+    base_url: str = Field("", max_length=300)  # "" clears the saved value
+
+    @field_validator("base_url")
+    @classmethod
+    def _base(cls, v: str) -> str:
+        return normalize_base_url(v) if v.strip() else ""
 
 
 class PasswordChangeIn(BaseModel):
@@ -236,13 +281,23 @@ def change_password(body: PasswordChangeIn):
 
 @app.get("/api/me", dependencies=auth_dep)
 def me(request: Request):
-    url = base_url(request)
+    url, source = base_url_source(request)
     return {
         "ok": True,
         "base_url": url,
-        "base_url_configured": bool(config.BASE_URL),
+        "base_url_source": source,  # settings | env | request
+        "base_url_configured": source != "request",
+        "saved_base_url": saved_base_url(),
+        "env_base_url": config.BASE_URL,
         "exposes_server_address": exposes_server_address(url),
     }
+
+
+@app.put("/api/settings/base-url", dependencies=auth_dep)
+def update_base_url(body: BaseUrlIn, request: Request):
+    db.set_setting(BASE_URL_KEY, body.base_url or None)
+    request.state.base_url = None
+    return me(request)
 
 
 @app.get("/api/overview", dependencies=auth_dep)

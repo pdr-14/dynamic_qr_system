@@ -31,7 +31,7 @@ Print a QR code once, change where it points whenever you like. Shorten links, t
 - **Doesn't leak your server address**: links use your `BASE_URL` domain, the dashboard warns you if codes would contain a raw IP or `localhost`, and responses don't advertise the server software.
 - **Change the admin password** from the dashboard.
 - **Pause** a link or QR code without deleting it.
-- **Light and dark themes** (zinc palette), responsive down to phone width.
+- **Settings page**: theme (system, light or dark, zinc palette), public address and admin password, all changeable from the dashboard. Responsive down to phone width.
 - **REST API** with interactive docs at `/api/docs`.
 - **Runs anywhere**: a VPS, Docker, Render, Railway, or plain SFTP/cPanel shared hosting. No Redis, no Postgres, no build step on the server.
 
@@ -170,7 +170,7 @@ Set these as environment variables or in a `.env` file in the project root. Real
 | --- | --- | --- |
 | `ADMIN_PASSWORD` | generated | Dashboard password. If unset, it is generated and saved to `DATA_DIR/.admin_password`. |
 | `SECRET_KEY` | generated | Signs login tokens. If unset, it is generated and saved to `DATA_DIR/.secret_key`. |
-| `BASE_URL` | from request | Public URL used in short links and QR codes. |
+| `BASE_URL` | from request | Public URL used in short links and QR codes. An address saved on the **Settings** page overrides it. |
 | `DATA_DIR` | `./data` | Database, uploads and generated secrets. |
 | `HOST` | `127.0.0.1` | Bind address. Use `0.0.0.0` in containers (the Dockerfile already does). |
 | `PORT` | `8000` | Port to listen on. Render and Railway set this for you. |
@@ -179,7 +179,7 @@ Set these as environment variables or in a `.env` file in the project root. Real
 
 ### Changing the admin password
 
-**From the dashboard (easiest):** click the key icon in the top bar, enter your current password and the new one (at least 8 characters). The new password is stored as a salted PBKDF2 hash in the database and from then on takes priority over `ADMIN_PASSWORD`.
+**From the dashboard (easiest):** open **Settings** (gear icon in the top bar), enter your current password and the new one (at least 8 characters). The new password is stored as a salted PBKDF2 hash in the database and from then on takes priority over `ADMIN_PASSWORD`.
 
 **Locked out?** Run this on the server, then sign in with `ADMIN_PASSWORD` (or the generated password) again:
 
@@ -203,7 +203,7 @@ What people see when they scan a code depends on what it contains:
 
 Pick this per QR code under **Design → QR content**. To keep the server's IP out of your codes:
 
-1. **Set `BASE_URL` to a domain** (for example `https://go.example.com`). Without it, links use whatever address you opened the dashboard with, which might be `http://203.0.113.7:8000`. The dashboard shows a warning banner while that's the case.
+1. **Set your public address to a domain** (for example `https://go.example.com`), either under **Settings → Public address** or with the `BASE_URL` variable. Without it, links use whatever address you opened the dashboard with, which might be `http://203.0.113.7:8000`. The dashboard shows a warning banner while that's the case.
 2. **Optional: put the domain behind a proxy/CDN** such as Cloudflare (orange-cloud DNS). A domain always resolves to *some* IP; with a proxy that's the CDN's IP, not your VPS's.
 3. The redirect itself only sends the visitor to the destination with a `302`. No server name, version or IP is included in the response.
 
