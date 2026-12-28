@@ -91,7 +91,10 @@ const scanWarning = computed(() => {
 })
 
 // What the code contains: the short link (dynamic, default) or the destination URL (static).
-const qrData = computed(() => (style.encode === 'direct' ? props.link.target_url : props.link.short_url))
+// Links that serve an uploaded file always use the short link.
+const qrData = computed(() =>
+  style.encode === 'direct' && !props.link.file ? props.link.target_url : props.link.short_url,
+)
 
 // ---- live preview (debounced) ----
 let timer
@@ -166,7 +169,7 @@ async function download(format) {
   try {
     const blob = await api('qr/render', {
       method: 'POST',
-      body: { data: props.link.short_url, style: clone(style), format, size: downloadSize.value },
+      body: { data: qrData.value, style: clone(style), format, size: downloadSize.value },
       blob: true,
     })
     downloadBlob(blob, `qr-${props.link.slug}.${format}`)
@@ -185,7 +188,7 @@ function presetSwatch(p) {
 <template>
   <div class="designer">
     <section class="card stack controls">
-      <div class="stack tight">
+      <div v-if="!link.file" class="stack tight">
         <h3>QR content</h3>
         <div class="segmented">
           <button type="button" :class="{ on: style.encode === 'short' }" @click="style.encode = 'short'">Short link</button>

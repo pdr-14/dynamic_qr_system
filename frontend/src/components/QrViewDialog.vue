@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import { api, copyText, downloadBlob } from '../api'
 import { toast } from '../toast'
+import { formatSize } from '../useLinkList'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 import QrThumb from './QrThumb.vue'
@@ -34,12 +35,17 @@ async function copy() {
           <button class="btn ghost icon" title="Copy" @click="copy"><Icon name="copy" size="14" /></button>
         </div>
         <div class="row line">
-          <span class="muted small label">Destination</span>
-          <a :href="link.target_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.target_url }}</a>
+          <span class="muted small label">{{ link.file ? 'File' : 'Destination' }}</span>
+          <a v-if="link.file" :href="link.short_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.file.name }} <span class="muted">· {{ formatSize(link.file.size) }}</span></a>
+          <a v-else :href="link.target_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.target_url }}</a>
         </div>
         <div class="row line">
           <span class="muted small label">QR contains</span>
           <span class="small grow">{{ link.qr_style?.encode === 'direct' ? 'Destination URL (static, not tracked)' : 'Short link (dynamic)' }}</span>
+        </div>
+        <div v-if="link.tags?.length" class="row line">
+          <span class="muted small label">Tags</span>
+          <span class="tag-list grow"><span v-for="t in link.tags" :key="t" class="tag-pill">{{ t }}</span></span>
         </div>
         <div class="row line">
           <span class="muted small label">Scans</span>

@@ -21,18 +21,21 @@ def _load_env(path: Path) -> None:
 _load_env(ROOT / ".env")
 
 DATA_DIR = Path(os.getenv("DATA_DIR", ROOT / "data")).resolve()
-UPLOAD_DIR = DATA_DIR / "uploads"
+UPLOAD_DIR = DATA_DIR / "uploads"  # QR logos
+FILE_DIR = DATA_DIR / "files"  # PDFs / images served by links (menus, flyers, ...)
 DB_PATH = DATA_DIR / "app.db"
 STATIC_DIR = ROOT / "app" / "static"
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+FILE_DIR.mkdir(parents=True, exist_ok=True)
 
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8000"))
 BASE_URL = os.getenv("BASE_URL", "").rstrip("/")
 STORE_IP = os.getenv("STORE_IP", "false").lower() in ("1", "true", "yes")
 TOKEN_TTL = int(os.getenv("TOKEN_TTL_HOURS", "168")) * 3600
+MAX_FILE_MB = int(os.getenv("MAX_FILE_MB", "20"))
 
 
 def _persisted_secret(filename: str, env_name: str, nbytes: int) -> str:

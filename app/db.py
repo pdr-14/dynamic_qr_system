@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS clicks (
 CREATE INDEX IF NOT EXISTS idx_clicks_link_ts ON clicks(link_id, ts);
 CREATE INDEX IF NOT EXISTS idx_clicks_ts ON clicks(ts);
 
+CREATE TABLE IF NOT EXISTS files (
+    id          TEXT    PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    mime        TEXT    NOT NULL,
+    size        INTEGER NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -63,6 +71,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "kind" not in columns:
         # 'qr' = dynamic QR code, 'link' = plain short link
         conn.execute("ALTER TABLE links ADD COLUMN kind TEXT NOT NULL DEFAULT 'qr'")
+    if "file_id" not in columns:
+        # set when the link serves an uploaded file instead of redirecting
+        conn.execute("ALTER TABLE links ADD COLUMN file_id TEXT")
+    if "tags" not in columns:
+        # stored as ",menu,offers," so a tag can be matched exactly with instr()
+        conn.execute("ALTER TABLE links ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_links_kind ON links(kind)")
 
 

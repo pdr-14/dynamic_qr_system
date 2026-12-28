@@ -224,6 +224,22 @@ input[type='color']::-moz-color-swatch { border: 0; border-radius: 5px; }
 .badge.on { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
 .badge.on::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px;
+  border-radius: 99px; border: 1px solid var(--border); background: var(--card);
+  color: var(--muted); font: inherit; font-size: 0.75rem; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.chip:hover { color: var(--text); border-color: var(--border-strong); }
+.chip.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.chip .count { opacity: 0.6; font-variant-numeric: tabular-nums; }
+.tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.tag-pill {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 99px;
+  font-size: 0.68rem; background: var(--soft); color: var(--muted); border: 1px solid var(--border);
+}
+button.tag-pill { cursor: pointer; font-family: inherit; }
+button.tag-pill:hover { color: var(--text); }
+
 .error { color: var(--danger); font-size: 0.8125rem; margin: 0; }
 .warn { color: var(--warn); font-size: 0.8125rem; margin: 0; }
 

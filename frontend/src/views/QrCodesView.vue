@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { copyText } from '../api'
 import { toast } from '../toast'
-import { formatDate, hostOf, stripScheme, useLinkList } from '../useLinkList'
+import { destinationLabel, formatDate, stripScheme, useLinkList } from '../useLinkList'
 import Icon from '../components/Icon.vue'
 import QrThumb from '../components/QrThumb.vue'
 import CreateLinkDialog from '../components/CreateLinkDialog.vue'
@@ -11,7 +11,7 @@ import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog.vue'
 import QrViewDialog from '../components/QrViewDialog.vue'
 
 const router = useRouter()
-const { links, overview, baseUrl, query, loading, removeLocal } = useLinkList('qr')
+const { links, overview, baseUrl, query, tag, tags, loading, removeLocal, toggleTag } = useLinkList('qr')
 
 const creating = ref(false)
 const viewing = ref(null)
@@ -60,8 +60,14 @@ async function copy(link) {
   <div class="toolbar row">
     <div class="search-box grow">
       <Icon name="search" size="15" />
-      <input v-model="query" type="search" placeholder="Search QR codes by title, slug or URL…" />
+      <input v-model="query" type="search" placeholder="Search by title, tag, file, slug or URL…" />
     </div>
+  </div>
+  <div v-if="tags.length" class="tag-filter">
+    <button class="chip" :class="{ on: !tag }" @click="tag = ''">All</button>
+    <button v-for="t in tags" :key="t.tag" class="chip" :class="{ on: tag === t.tag }" @click="toggleTag(t.tag)">
+      {{ t.tag }} <span class="count">{{ t.count }}</span>
+    </button>
   </div>
 
   <div v-if="loading && !links.length" class="grid">
@@ -70,9 +76,9 @@ async function copy(link) {
 
   <div v-else-if="!links.length" class="card empty-state">
     <div class="icon-wrap"><Icon name="qr" size="20" /></div>
-    <strong>{{ query ? 'No QR codes match your search' : 'No QR codes yet' }}</strong>
-    <span v-if="!query" class="small">Create your first dynamic QR code to get started.</span>
-    <button v-if="!query" class="btn primary" @click="creating = true"><Icon name="plus" /> New QR code</button>
+    <strong>{{ query || tag ? 'No QR codes match your filter' : 'No QR codes yet' }}</strong>
+    <span v-if="!query && !tag" class="small">Create your first dynamic QR code to get started.</span>
+    <button v-if="!query && !tag" class="btn primary" @click="creating = true"><Icon name="plus" /> New QR code</button>
   </div>
 
   <div v-else class="grid">
@@ -87,7 +93,14 @@ async function copy(link) {
           <span class="badge" :class="{ on: l.active }">{{ l.active ? 'Active' : 'Paused' }}</span>
         </div>
         <button class="mono small short truncate" title="Copy link" @click="copy(l)">{{ stripScheme(l.short_url) }}</button>
-        <div class="muted small truncate">→ {{ hostOf(l.target_url) }}</div>
+        <div class="muted small dest">
+          <Icon v-if="l.file" :name="l.file.mime === 'application/pdf' ? 'file' : 'image'" size="12" />
+          <span v-else>→</span>
+          <span class="truncate">{{ destinationLabel(l) }}</span>
+        </div>
+        <div v-if="l.tags.length" class="tag-list tags">
+          <button v-for="t in l.tags" :key="t" class="tag-pill" :title="`Show only “${t}”`" @click="toggleTag(t)">{{ t }}</button>
+        </div>
         <div class="muted small foot">
           <span><Icon name="chart" size="12" /> {{ l.clicks }} scans</span>
           <span>{{ formatDate(l.created_at) }}</span>
@@ -107,7 +120,11 @@ async function copy(link) {
 </template>
 
 <style scoped>
-.toolbar { margin-bottom: 16px; }
+.toolbar { margin-bottom: 12px; }
+.tag-filter { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px; scrollbar-width: none; }
+.dest { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.dest svg { flex: none; }
+.tags { margin-top: 4px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
 .qr-card { padding: 12px; display: grid; gap: 12px; transition: border-color 0.12s; }
 .qr-card:hover { border-color: var(--border-strong); }

@@ -7,6 +7,8 @@ import Icon from '../components/Icon.vue'
 import QrDesigner from '../components/QrDesigner.vue'
 import StatsPanel from '../components/StatsPanel.vue'
 import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog.vue'
+import FileDrop from '../components/FileDrop.vue'
+import TagInput from '../components/TagInput.vue'
 
 const props = defineProps({ id: { type: String, required: true } })
 const route = useRoute()
@@ -19,15 +21,46 @@ const error = ref('')
 const tab = ref('design')
 const deleting = ref(false)
 
+const knownTags = ref([])
+
 const isQr = computed(() => link.value?.kind === 'qr')
 const listRoute = computed(() => (isQr.value ? { name: 'qr' } : { name: 'links' }))
-const dirty = computed(
-  () => link.value && ['target_url', 'slug', 'title'].some((k) => form.value[k] !== link.value[k]),
-)
+
+/** Only the fields that differ from the saved link. */
+const changes = computed(() => {
+  const l = link.value
+  const f = form.value
+  if (!l) return {}
+  const out = {}
+  if (f.source === 'file') {
+    if (f.file && f.file.id !== l.file?.id) out.file_id = f.file.id
+  } else if (f.target_url.trim() && (l.file || f.target_url.trim() !== l.target_url)) {
+    out.target_url = normalizeUrl(f.target_url)
+  }
+  if (f.slug !== l.slug) out.slug = f.slug
+  if (f.title !== l.title) out.title = f.title
+  if (f.tags.join(',') !== l.tags.join(',')) out.tags = f.tags
+  return out
+})
+const dirty = computed(() => Object.keys(changes.value).length > 0)
+
+function normalizeUrl(raw) {
+  const v = raw.trim()
+  return /^[a-z][a-z0-9+.-]*:\/\//i.test(v) ? v : `https://${v}`
+}
 
 function fillForm(l) {
-  form.value = { target_url: l.target_url, slug: l.slug, title: l.title }
+  form.value = {
+    source: l.file ? 'file' : 'url',
+    target_url: l.target_url,
+    file: l.file,
+    slug: l.slug,
+    title: l.title,
+    tags: [...l.tags],
+  }
 }
+
+api('tags').then((t) => (knownTags.value = t.map((x) => x.tag))).catch(() => {})
 
 async function load() {
   try {
@@ -52,9 +85,17 @@ async function patch(body, message) {
 
 async function save() {
   error.value = ''
+  if (form.value.source === 'file' && !form.value.file) {
+    error.value = 'Choose a file to upload'
+    return
+  }
+  if (form.value.source === 'url' && !form.value.target_url.trim()) {
+    error.value = 'Enter the destination URL'
+    return
+  }
   saving.value = true
   try {
-    await patch(form.value, 'Changes saved')
+    await patch(changes.value, 'Changes saved')
   } catch (e) {
     error.value = e.message
   } finally {
@@ -113,16 +154,29 @@ async function copy() {
           <h2>Destination</h2>
           <p class="muted small sub">
             <template v-if="!isQr">Change where this short link goes.</template>
-            <template v-else-if="link.qr_style?.encode === 'direct'">This QR code contains the destination URL directly, so codes already printed keep the old address. Switch QR content to "Short link" to make it editable.</template>
+            <template v-else-if="link.qr_style?.encode === 'direct' && !link.file">This QR code contains the destination URL directly, so codes already printed keep the old address. Switch QR content to "Short link" to make it editable.</template>
             <template v-else>Change where this QR code goes. Printed codes update instantly.</template>
           </p>
         </div>
         <span class="muted small">{{ link.clicks }} total {{ isQr ? 'scans' : 'clicks' }}</span>
       </div>
-      <label class="field">
+      <div class="segmented src" role="radiogroup" aria-label="Destination type">
+        <button type="button" role="radio" :aria-checked="form.source === 'url'" :class="{ on: form.source === 'url' }" @click="form.source = 'url'">Website link</button>
+        <button type="button" role="radio" :aria-checked="form.source === 'file'" :class="{ on: form.source === 'file' }" @click="form.source = 'file'">File (PDF / image)</button>
+      </div>
+      <label v-if="form.source === 'url'" class="field">
         Destination URL
-        <input v-model="form.target_url" type="url" required />
+        <input v-model="form.target_url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://example.com/your/long/url" />
       </label>
+      <div v-else class="field">
+        File
+        <FileDrop v-model="form.file" @error="(m) => (error = m)" />
+        <span class="muted small hint-line">
+          Visitors see this file at the short link. Upload a new version anytime{{ isQr ? ' and printed codes show it right away' : '' }}.
+        </span>
+      </div>
+      <p v-if="link.file && form.source === 'url'" class="warn">Saving with a website link removes the uploaded file “{{ link.file.name }}”.</p>
+      <p v-else-if="link.file && form.file && form.file.id !== link.file.id" class="warn">Saving replaces “{{ link.file.name }}” with “{{ form.file.name }}”.</p>
       <div class="two">
         <label class="field">
           Slug
@@ -132,6 +186,10 @@ async function copy() {
           Title
           <input v-model="form.title" type="text" maxlength="200" placeholder="Untitled" />
         </label>
+      </div>
+      <div class="field">
+        Tags
+        <TagInput v-model="form.tags" :suggestions="knownTags" />
       </div>
       <p v-if="form.slug !== link.slug" class="warn">
         Changing the slug changes the short URL{{ isQr ? ', so QR codes already printed will stop working' : '' }}.
@@ -169,7 +227,9 @@ async function copy() {
 .actions { gap: 8px; }
 .sub { margin: 2px 0 0; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.tabs { justify-self: start; }
+.tabs, .src { justify-self: start; }
+div.field { display: grid; gap: 6px; font-size: 0.8125rem; font-weight: 500; }
+.hint-line { font-weight: 400; }
 .section-title { margin-top: 4px; }
 @media (max-width: 640px) { .two { grid-template-columns: 1fr; } }
 </style>

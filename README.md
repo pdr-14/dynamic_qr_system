@@ -46,6 +46,12 @@ The code encodes a short link, so you can change the destination after printing.
 ### Short links
 Custom or auto-generated slugs, one-click copy, and turn any short link into a QR code.
 
+### Files: menus, flyers, price lists
+Point a QR code or short link at an uploaded **PDF or image** instead of a website. The file is served at the short link itself; upload a new version and every printed code shows it.
+
+### Tags and search
+Tag codes and links (`menu`, `offers`, `events`), filter by tag with one click, and search across titles, tags, file names, slugs and URLs.
+
 ### Analytics
 Total and per-day clicks, devices, operating systems, browsers and referrers. Bots and link-preview crawlers are filtered out.
 
@@ -159,7 +165,7 @@ nginx site (add HTTPS with `certbot --nginx`):
 ```nginx
 server {
     server_name go.example.com;
-    client_max_body_size 6m;
+    client_max_body_size 25m;
 
     location / {
         proxy_pass http://127.0.0.1:8000;
@@ -230,6 +236,7 @@ Set these as environment variables or in a `.env` file in the project root. Real
 | `PORT` | `8000` | Port to listen on. Render and Railway set this for you. |
 | `STORE_IP` | `false` | Store the visitor IP with each click. |
 | `TOKEN_TTL_HOURS` | `168` | How long a login stays valid. |
+| `MAX_FILE_MB` | `20` | Largest PDF or image a link can serve. Raise `client_max_body_size` in nginx to match. |
 
 ### Changing the admin password
 
@@ -293,14 +300,16 @@ curl -H "Authorization: Bearer $TOKEN" -o hello.svg https://go.example.com/api/l
 | `POST` | `/api/login` | Exchange the password for a token |
 | `POST` | `/api/password` | Change the admin password (returns a fresh token) |
 | `GET` | `/api/overview` | Totals for the dashboard |
-| `GET` | `/api/links?kind=qr\|link&q=` | List and search |
+| `GET` | `/api/links?kind=qr\|link&q=&tag=` | List, search and filter by tag |
+| `GET` | `/api/tags?kind=` | Tags in use, with counts |
 | `POST` | `/api/links` | Create a QR code or short link |
-| `GET` `PATCH` `DELETE` | `/api/links/{id}` | Read, update (destination, slug, title, style, active) or delete |
+| `GET` `PATCH` `DELETE` | `/api/links/{id}` | Read, update (destination URL or `file_id`, slug, title, tags, style, active) or delete |
 | `GET` | `/api/links/{id}/stats?days=30` | Click analytics |
 | `GET` | `/api/links/{id}/qr.png` / `.svg` | Download the QR code (`?size=` up to 4096). Contains the short link, or the destination if the style has `"encode": "direct"` |
 | `POST` | `/api/qr/render` | Render a preview for any data and style |
 | `POST` | `/api/uploads` | Upload a logo (PNG, JPEG, WebP, GIF, max 5 MB) |
-| `GET` | `/{slug}` | Public redirect (302) |
+| `POST` | `/api/files` | Upload a PDF or image for a link to serve; pass the returned `id` as `file_id` |
+| `GET` | `/{slug}` | Public redirect (302), or the link's file |
 
 ## Development
 

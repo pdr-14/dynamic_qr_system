@@ -9,7 +9,7 @@ import CreateLinkDialog from '../components/CreateLinkDialog.vue'
 import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog.vue'
 
 const router = useRouter()
-const { links, baseUrl, query, loading, removeLocal, loadOverview } = useLinkList('link')
+const { links, baseUrl, query, tag, tags, loading, removeLocal, loadOverview, loadTags, toggleTag } = useLinkList('link')
 
 const creating = ref(false)
 const deleting = ref(null)
@@ -23,6 +23,7 @@ async function onCreated(link) {
   links.value.unshift(link)
   highlight.value = link.id
   loadOverview()
+  loadTags()
   const copied = await copyText(link.short_url)
   toast(copied ? 'Short link created and copied' : 'Short link created')
 }
@@ -57,17 +58,23 @@ async function makeQr(link) {
     <div class="toolbar row">
       <div class="search-box grow">
         <Icon name="search" size="15" />
-        <input v-model="query" type="search" placeholder="Search short links…" />
+        <input v-model="query" type="search" placeholder="Search by title, tag, file, slug or URL…" />
       </div>
+    </div>
+    <div v-if="tags.length" class="tag-filter">
+      <button class="chip" :class="{ on: !tag }" @click="tag = ''">All</button>
+      <button v-for="t in tags" :key="t.tag" class="chip" :class="{ on: tag === t.tag }" @click="toggleTag(t.tag)">
+        {{ t.tag }} <span class="count">{{ t.count }}</span>
+      </button>
     </div>
 
     <div v-if="loading && !links.length" class="empty-state">Loading…</div>
 
     <div v-else-if="!links.length" class="empty-state">
       <div class="icon-wrap"><Icon name="link" size="20" /></div>
-      <strong>{{ query ? 'No links match your search' : 'No short links yet' }}</strong>
-      <span v-if="!query" class="small">Shorten your first URL to get started.</span>
-      <button v-if="!query" class="btn primary" @click="creating = true"><Icon name="plus" /> New short link</button>
+      <strong>{{ query || tag ? 'No links match your filter' : 'No short links yet' }}</strong>
+      <span v-if="!query && !tag" class="small">Shorten your first URL to get started.</span>
+      <button v-if="!query && !tag" class="btn primary" @click="creating = true"><Icon name="plus" /> New short link</button>
     </div>
 
     <div v-else class="table-wrap">
@@ -87,9 +94,16 @@ async function makeQr(link) {
             <td class="cell-link">
               <div class="truncate title">{{ l.title || l.slug }}</div>
               <button class="mono small short truncate" title="Copy" @click="copy(l)"><span class="hide-sm">{{ stripScheme(l.short_url).slice(0, -l.slug.length - 1) }}</span>/{{ l.slug }}</button>
+              <div v-if="l.tags.length" class="tag-list row-tags">
+                <button v-for="t in l.tags" :key="t" class="tag-pill" :title="`Show only “${t}”`" @click="toggleTag(t)">{{ t }}</button>
+              </div>
             </td>
             <td class="hide-sm cell-dest">
-              <a :href="l.target_url" target="_blank" rel="noopener" class="muted truncate dest" :title="l.target_url">
+              <a v-if="l.file" :href="l.short_url" target="_blank" rel="noopener" class="muted dest file" :title="l.file.name">
+                <Icon :name="l.file.mime === 'application/pdf' ? 'file' : 'image'" size="13" />
+                <span class="truncate">{{ l.file.name }}</span>
+              </a>
+              <a v-else :href="l.target_url" target="_blank" rel="noopener" class="muted truncate dest" :title="l.target_url">
                 {{ hostOf(l.target_url) }}<span class="path">{{ l.target_url.replace(/^https?:\/\/[^/]+/, '') }}</span>
               </a>
             </td>
@@ -117,6 +131,13 @@ async function makeQr(link) {
 <style scoped>
 .table-card { padding: 0; overflow: hidden; }
 .toolbar { padding: 12px; border-bottom: 1px solid var(--border); }
+.tag-filter {
+  display: flex; gap: 6px; overflow-x: auto; padding: 10px 12px; border-bottom: 1px solid var(--border);
+  scrollbar-width: none;
+}
+.row-tags { margin-top: 4px; }
+.dest.file { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.dest.file svg { flex: none; }
 .table-wrap { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 th {

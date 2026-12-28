@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Literal, Optional
@@ -19,7 +19,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from . import config, db
 from .auth import (
@@ -38,11 +38,16 @@ RESERVED_SLUGS = {"api", "assets", "admin", "health", "static"}
 SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 UPLOAD_ID_RE = re.compile(r"^[a-f0-9]{32}$")
+MAX_FILE_BYTES = config.MAX_FILE_MB * 1024 * 1024
+TAG_STRIP_RE = re.compile(r"[^\w -]+")
+FILENAME_STRIP_RE = re.compile(r"[^A-Za-z0-9 ._-]+")
+MAX_TAGS = 12
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     db.init()
+    cleanup_orphan_files()
     if password_changed_in_app():
         print("\n  [dynamic-qr] Using the admin password set in the dashboard "
               "(run `python main.py --reset-password` to go back to ADMIN_PASSWORD).\n", flush=True)
@@ -145,10 +150,96 @@ def exposes_server_address(url: str) -> bool:
 
 
 def qr_data(row: sqlite3.Row, style: QRStyle, request: Request) -> str:
-    """The text a link's QR code encodes: the short link by default, or the destination."""
-    if style.encode == "direct":
+    """The text a link's QR code encodes: the short link by default, or the destination.
+
+    Links that serve an uploaded file always encode the short link: that is the
+    only address the file is reachable at, and it keeps the file replaceable.
+    """
+    if style.encode == "direct" and not row["file_id"]:
         return row["target_url"]
     return f"{base_url(request)}/{row['slug']}"
+
+
+# --------------------------------------------------------------------------- tags
+
+def normalize_tags(values: list[str]) -> list[str]:
+    """Lower-case, trimmed, de-duplicated tags (letters, digits, space, '-', '_')."""
+    out: list[str] = []
+    for value in values:
+        tag = " ".join(TAG_STRIP_RE.sub("", str(value)).split()).lower()[:32]
+        if tag and tag not in out:
+            out.append(tag)
+    return out[:MAX_TAGS]
+
+
+def tags_to_db(tags: list[str]) -> str:
+    return f",{','.join(tags)}," if tags else ""
+
+
+def tags_from_db(value: str) -> list[str]:
+    return [t for t in (value or "").split(",") if t]
+
+
+# --------------------------------------------------------------------------- files
+
+def sniff_file(head: bytes) -> tuple[str, str] | None:
+    """(mime, extension) from the file's first bytes. Only PDFs and raster images
+    are accepted, so nothing uploaded can run script in the dashboard's origin."""
+    if b"%PDF-" in head[:1024]:
+        return "application/pdf", "pdf"
+    if head.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png", "png"
+    if head.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg", "jpg"
+    if head[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif", "gif"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return "image/webp", "webp"
+    return None
+
+
+def clean_filename(name: str | None, ext: str) -> str:
+    base = (name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    stem = base.rsplit(".", 1)[0] if "." in base else base
+    stem = " ".join(FILENAME_STRIP_RE.sub("", stem).split()).strip(" .")[:80]
+    return f"{stem or 'file'}.{ext}"
+
+
+def delete_file(conn: sqlite3.Connection, file_id: str | None) -> None:
+    if not file_id or not UPLOAD_ID_RE.match(file_id):
+        return
+    conn.execute("DELETE FROM files WHERE id = ?", (file_id,))
+    (config.FILE_DIR / file_id).unlink(missing_ok=True)
+
+
+def cleanup_orphan_files() -> None:
+    """Remove uploads that were never attached to a link (e.g. a dialog that was cancelled)."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            "SELECT id FROM files WHERE created_at < ? "
+            "AND id NOT IN (SELECT file_id FROM links WHERE file_id IS NOT NULL)",
+            (cutoff,),
+        ).fetchall()
+        for r in rows:
+            delete_file(conn, r["id"])
+        conn.commit()
+    except sqlite3.OperationalError:
+        pass
+    finally:
+        conn.close()
+
+
+def check_file_free(conn: sqlite3.Connection, file_id: str, link_id: int | None = None) -> None:
+    """The file must exist and must not already belong to another link."""
+    if not conn.execute("SELECT 1 FROM files WHERE id = ?", (file_id,)).fetchone():
+        raise HTTPException(400, "Uploaded file not found. Please upload it again.")
+    other = conn.execute(
+        "SELECT 1 FROM links WHERE file_id = ? AND id IS NOT ?", (file_id, link_id)
+    ).fetchone()
+    if other:
+        raise HTTPException(409, "That file is already used by another link")
 
 
 def new_slug(conn: sqlite3.Connection, length: int = 6) -> str:
@@ -159,16 +250,28 @@ def new_slug(conn: sqlite3.Connection, length: int = 6) -> str:
     raise HTTPException(500, "Could not generate a unique slug")
 
 
+LINK_SELECT = (
+    "SELECT links.*, files.name AS file_name, files.mime AS file_mime, files.size AS file_size "
+    "FROM links LEFT JOIN files ON files.id = links.file_id"
+)
+
+
 def link_out(row: sqlite3.Row, request: Request) -> dict:
     data = dict(row)
     data["active"] = bool(data["active"])
     data["qr_style"] = json.loads(data["qr_style"] or "{}")
     data["short_url"] = f"{base_url(request)}/{data['slug']}"
+    data["tags"] = tags_from_db(data.get("tags", ""))
+    name, mime, size = data.pop("file_name", None), data.pop("file_mime", None), data.pop("file_size", None)
+    file_id = data.pop("file_id", None)
+    data["file"] = {"id": file_id, "name": name, "mime": mime, "size": size} if file_id else None
+    if file_id:
+        data["qr_style"]["encode"] = "short"  # see qr_data()
     return data
 
 
 def get_link_row(conn: sqlite3.Connection, link_id: int) -> sqlite3.Row:
-    row = conn.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
+    row = conn.execute(f"{LINK_SELECT} WHERE links.id = ?", (link_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Link not found")
     return row
@@ -237,29 +340,59 @@ class PasswordChangeIn(BaseModel):
 Kind = Literal["qr", "link"]
 
 
+def validate_file_id(v: Optional[str]) -> Optional[str]:
+    if v is None or not v.strip():
+        return None
+    if not UPLOAD_ID_RE.match(v.strip()):
+        raise ValueError("Invalid file id")
+    return v.strip()
+
+
 class LinkCreate(BaseModel):
-    target_url: str
+    """A link goes to a URL (target_url) or serves an uploaded file (file_id)."""
+    target_url: Optional[str] = None
+    file_id: Optional[str] = None
     kind: Kind = "qr"
     slug: Optional[str] = None
     title: str = Field("", max_length=200)
+    tags: list[str] = Field(default_factory=list, max_length=50)
     qr_style: Optional[QRStyle] = None
 
     @field_validator("target_url")
     @classmethod
-    def _url(cls, v: str) -> str:
-        return validate_url(v)
+    def _url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_url(v) if v and v.strip() else None
+
+    @field_validator("file_id")
+    @classmethod
+    def _file(cls, v: Optional[str]) -> Optional[str]:
+        return validate_file_id(v)
 
     @field_validator("slug")
     @classmethod
     def _slug(cls, v: Optional[str]) -> Optional[str]:
         return validate_slug(v) if v and v.strip() else None
 
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return normalize_tags(v)
+
+    @model_validator(mode="after")
+    def _target(self):
+        if bool(self.target_url) == bool(self.file_id):
+            raise ValueError("Give either a destination URL or an uploaded file")
+        return self
+
 
 class LinkUpdate(BaseModel):
+    """Setting target_url switches a file link back to a URL; setting file_id does the reverse."""
     target_url: Optional[str] = None
+    file_id: Optional[str] = None
     kind: Optional[Kind] = None
     slug: Optional[str] = None
     title: Optional[str] = Field(None, max_length=200)
+    tags: Optional[list[str]] = Field(None, max_length=50)
     active: Optional[bool] = None
     qr_style: Optional[QRStyle] = None
 
@@ -268,10 +401,20 @@ class LinkUpdate(BaseModel):
     def _url(cls, v: Optional[str]) -> Optional[str]:
         return validate_url(v) if v is not None else None
 
+    @field_validator("file_id")
+    @classmethod
+    def _file(cls, v: Optional[str]) -> Optional[str]:
+        return validate_file_id(v)
+
     @field_validator("slug")
     @classmethod
     def _slug(cls, v: Optional[str]) -> Optional[str]:
         return validate_slug(v) if v is not None else None
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: Optional[list[str]]) -> Optional[list[str]]:
+        return normalize_tags(v) if v is not None else None
 
 
 class RenderIn(BaseModel):
@@ -350,27 +493,49 @@ def list_links(
     request: Request,
     q: str = "",
     kind: Optional[Kind] = None,
+    tag: str = "",
     conn: sqlite3.Connection = Depends(db.get_db),
 ):
     where, params = [], []
     if kind:
-        where.append("kind = ?")
+        where.append("links.kind = ?")
         params.append(kind)
-    if q:
-        where.append("(slug LIKE ? OR target_url LIKE ? OR title LIKE ?)")
-        params += [f"%{q}%"] * 3
-    sql = "SELECT * FROM links" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC"
+    if tag.strip():
+        where.append("instr(links.tags, ?) > 0")
+        params.append(f",{tag.strip().lower()},")
+    if q.strip():
+        where.append(
+            "(links.slug LIKE ? OR links.target_url LIKE ? OR links.title LIKE ? "
+            "OR links.tags LIKE ? OR files.name LIKE ?)"
+        )
+        params += [f"%{q.strip()}%"] * 5
+    sql = LINK_SELECT + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY links.id DESC"
     return [link_out(r, request) for r in conn.execute(sql, params).fetchall()]
+
+
+@app.get("/api/tags", dependencies=auth_dep)
+def list_tags(kind: Optional[Kind] = None, conn: sqlite3.Connection = Depends(db.get_db)):
+    """Every tag in use with how many links carry it, alphabetically."""
+    sql, params = "SELECT tags FROM links WHERE tags != ''", []
+    if kind:
+        sql += " AND kind = ?"
+        params.append(kind)
+    counts = Counter(t for (value,) in conn.execute(sql, params).fetchall() for t in tags_from_db(value))
+    return [{"tag": t, "count": c} for t, c in sorted(counts.items())]
 
 
 @app.post("/api/links", dependencies=auth_dep, status_code=201)
 def create_link(body: LinkCreate, request: Request, conn: sqlite3.Connection = Depends(db.get_db)):
+    if body.file_id:
+        check_file_free(conn, body.file_id)
     slug = body.slug or new_slug(conn)
     style = (body.qr_style or QRStyle()).model_dump_json()
     try:
         cur = conn.execute(
-            "INSERT INTO links (slug, kind, target_url, title, qr_style) VALUES (?, ?, ?, ?, ?)",
-            (slug, body.kind, body.target_url, body.title.strip(), style),
+            "INSERT INTO links (slug, kind, target_url, file_id, title, tags, qr_style) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (slug, body.kind, body.target_url or "", body.file_id, body.title.strip(),
+             tags_to_db(body.tags), style),
         )
     except sqlite3.IntegrityError as exc:
         raise HTTPException(409, f"Slug '{slug}' is already taken") from exc
@@ -384,11 +549,19 @@ def get_link(link_id: int, request: Request, conn: sqlite3.Connection = Depends(
 
 @app.patch("/api/links/{link_id}", dependencies=auth_dep)
 def update_link(link_id: int, body: LinkUpdate, request: Request, conn: sqlite3.Connection = Depends(db.get_db)):
-    get_link_row(conn, link_id)
+    old_file = get_link_row(conn, link_id)["file_id"]
     fields = body.model_dump(exclude_unset=True)
     updates: dict = {}
+    # Destination: a new file replaces the URL (or the old file); a URL replaces the file.
+    if body.file_id:
+        check_file_free(conn, body.file_id, link_id)
+        updates["file_id"] = body.file_id
+        updates["target_url"] = ""
+    elif body.target_url:
+        updates["target_url"] = body.target_url
+        updates["file_id"] = None
     for key, value in fields.items():
-        if value is None:
+        if value is None or key in ("file_id", "target_url"):
             continue
         if key == "qr_style":
             updates[key] = body.qr_style.model_dump_json()
@@ -396,6 +569,8 @@ def update_link(link_id: int, body: LinkUpdate, request: Request, conn: sqlite3.
             updates[key] = int(value)
         elif key == "title":
             updates[key] = value.strip()
+        elif key == "tags":
+            updates[key] = tags_to_db(value)
         else:
             updates[key] = value
     if updates:
@@ -407,13 +582,16 @@ def update_link(link_id: int, body: LinkUpdate, request: Request, conn: sqlite3.
             )
         except sqlite3.IntegrityError as exc:
             raise HTTPException(409, "That slug is already taken") from exc
+        if old_file and "file_id" in updates and updates["file_id"] != old_file:
+            delete_file(conn, old_file)  # replaced, or switched back to a URL
     return link_out(get_link_row(conn, link_id), request)
 
 
 @app.delete("/api/links/{link_id}", dependencies=auth_dep, status_code=204)
 def delete_link(link_id: int, conn: sqlite3.Connection = Depends(db.get_db)):
-    get_link_row(conn, link_id)
+    row = get_link_row(conn, link_id)
     conn.execute("DELETE FROM links WHERE id = ?", (link_id,))
+    delete_file(conn, row["file_id"])
     return Response(status_code=204)
 
 
@@ -497,6 +675,34 @@ def get_upload(upload_id: str):
     return FileResponse(path, media_type="image/png")
 
 
+@app.post("/api/files", dependencies=auth_dep, status_code=201)
+async def upload_file(file: UploadFile = File(...), conn: sqlite3.Connection = Depends(db.get_db)):
+    """Upload a PDF or image for a link to serve (a menu, flyer, price list, ...)."""
+    head = await file.read(2048)
+    sniffed = sniff_file(head)
+    if not sniffed:
+        raise HTTPException(415, "Upload a PDF or an image (PNG, JPG, WebP or GIF)")
+    mime, ext = sniffed
+    file_id = uuid.uuid4().hex
+    path = config.FILE_DIR / file_id
+    size = len(head)
+    try:
+        with open(path, "wb") as out:
+            out.write(head)
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_FILE_BYTES:
+                    raise HTTPException(413, f"File must be {config.MAX_FILE_MB} MB or smaller")
+                out.write(chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    name = clean_filename(file.filename, ext)
+    conn.execute("INSERT INTO files (id, name, mime, size) VALUES (?, ?, ?, ?)", (file_id, name, mime, size))
+    cleanup_orphan_files()
+    return {"id": file_id, "name": name, "mime": mime, "size": size}
+
+
 # --------------------------------------------------------------------------- frontend & redirects
 
 NOT_FOUND_HTML = """<!doctype html><html><head><meta charset="utf-8">
@@ -526,8 +732,16 @@ def follow(slug: str, request: Request, conn: sqlite3.Connection = Depends(db.ge
     if "." in slug and static_file.is_file():
         return FileResponse(static_file)
 
-    row = conn.execute("SELECT id, target_url, active FROM links WHERE slug = ?", (slug,)).fetchone()
+    row = conn.execute(
+        "SELECT links.id, links.target_url, links.active, links.file_id, files.name AS file_name, "
+        "files.mime AS file_mime FROM links LEFT JOIN files ON files.id = links.file_id "
+        "WHERE links.slug = ?",
+        (slug,),
+    ).fetchone()
     if not row or not row["active"]:
+        return HTMLResponse(NOT_FOUND_HTML, status_code=404)
+    file_path = config.FILE_DIR / row["file_id"] if row["file_id"] and row["file_mime"] else None
+    if row["file_id"] and not (file_path and file_path.is_file()):
         return HTMLResponse(NOT_FOUND_HTML, status_code=404)
 
     info = parse_ua(request.headers.get("user-agent", ""))
@@ -539,6 +753,15 @@ def follow(slug: str, request: Request, conn: sqlite3.Connection = Depends(db.ge
             (row["id"], ref, info["device"], info["browser"], info["os"], ip),
         )
         conn.execute("UPDATE links SET clicks = clicks + 1 WHERE id = ?", (row["id"],))
+
+    if file_path:
+        # Served at the short URL itself (no redirect), so the address stays short and
+        # the file can be replaced later. no-store makes phones fetch the newest version.
+        return FileResponse(file_path, media_type=row["file_mime"], headers={
+            "Cache-Control": "no-store, max-age=0",
+            "Content-Disposition": f'inline; filename="{row["file_name"]}"',
+            "X-Content-Type-Options": "nosniff",
+        })
 
     # 302 (not 301) so browsers never cache it, which keeps the link editable.
     return RedirectResponse(row["target_url"], status_code=302, headers={"Cache-Control": "no-store, max-age=0"})
