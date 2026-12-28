@@ -38,6 +38,15 @@ CREATE TABLE IF NOT EXISTS files (
     created_at  TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 
+CREATE TABLE IF NOT EXISTS api_keys (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT    NOT NULL,
+    prefix        TEXT    NOT NULL,
+    key_hash      TEXT    NOT NULL UNIQUE,
+    created_at    TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
+    last_used_at  TEXT
+);
+
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -77,6 +86,16 @@ def _migrate(conn: sqlite3.Connection) -> None:
     if "tags" not in columns:
         # stored as ",menu,offers," so a tag can be matched exactly with instr()
         conn.execute("ALTER TABLE links ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    if "type" not in columns:
+        # url | file | page | vcard | wifi | phone | sms | email (see content.py)
+        conn.execute("ALTER TABLE links ADD COLUMN type TEXT NOT NULL DEFAULT 'url'")
+        conn.execute("UPDATE links SET type = 'file' WHERE file_id IS NOT NULL")
+    if "content" not in columns:
+        conn.execute("ALTER TABLE links ADD COLUMN content TEXT NOT NULL DEFAULT '{}'")
+    if "expires_at" not in columns:
+        conn.execute("ALTER TABLE links ADD COLUMN expires_at TEXT")
+    if "password_hash" not in columns:
+        conn.execute("ALTER TABLE links ADD COLUMN password_hash TEXT")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_links_kind ON links(kind)")
 
 

@@ -3,7 +3,8 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { copyText } from '../api'
 import { toast } from '../toast'
-import { destinationLabel, formatDate, stripScheme, useLinkList } from '../useLinkList'
+import { formatDate, stripScheme, useLinkList } from '../useLinkList'
+import { destinationIcon, destinationLabel, isStatic } from '../linkTypes'
 import Icon from '../components/Icon.vue'
 import QrThumb from '../components/QrThumb.vue'
 import CreateLinkDialog from '../components/CreateLinkDialog.vue'
@@ -45,7 +46,7 @@ async function copy(link) {
   <div class="page-head">
     <div class="grow">
       <h1>QR Codes</h1>
-      <p>Dynamic QR codes. Change the destination anytime without reprinting.</p>
+      <p>Websites, files, link pages, contacts, Wi-Fi and more. Change what they open without reprinting.</p>
     </div>
     <button class="btn primary" @click="creating = true"><Icon name="plus" /> New QR code</button>
   </div>
@@ -60,7 +61,7 @@ async function copy(link) {
   <div class="toolbar row">
     <div class="search-box grow">
       <Icon name="search" size="15" />
-      <input v-model="query" type="search" placeholder="Search by title, tag, file, slug or URL…" />
+      <input v-model="query" type="search" placeholder="Search titles, tags, files, numbers, URLs…" />
     </div>
   </div>
   <div v-if="tags.length" class="tag-filter">
@@ -89,20 +90,22 @@ async function copy(link) {
       <div class="meta">
         <div class="row tight">
           <h2 class="grow truncate">{{ l.title || l.slug }}</h2>
-          <span v-if="l.qr_style?.encode === 'direct'" class="badge" title="This QR code contains the destination URL directly: not editable or tracked after printing">Static</span>
-          <span class="badge" :class="{ on: l.active }">{{ l.active ? 'Active' : 'Paused' }}</span>
+          <span v-if="l.has_password" class="badge icon-badge" title="Password protected"><Icon name="lock" size="11" /></span>
+          <span v-if="isStatic(l)" class="badge" title="This QR code holds its content directly: not editable or tracked after printing">Static</span>
+          <span class="badge" :class="{ on: l.active && !l.expired }">{{ !l.active ? 'Paused' : l.expired ? 'Expired' : 'Active' }}</span>
         </div>
-        <button class="mono small short truncate" title="Copy link" @click="copy(l)">{{ stripScheme(l.short_url) }}</button>
+        <span v-if="l.type === 'wifi'" class="small muted">Joins Wi-Fi when scanned</span>
+        <button v-else class="mono small short truncate" title="Copy link" @click="copy(l)">{{ stripScheme(l.short_url) }}</button>
         <div class="muted small dest">
-          <Icon v-if="l.file" :name="l.file.mime === 'application/pdf' ? 'file' : 'image'" size="12" />
-          <span v-else>→</span>
+          <Icon :name="destinationIcon(l)" size="12" />
           <span class="truncate">{{ destinationLabel(l) }}</span>
         </div>
         <div v-if="l.tags.length" class="tag-list tags">
           <button v-for="t in l.tags" :key="t" class="tag-pill" :title="`Show only “${t}”`" @click="toggleTag(t)">{{ t }}</button>
         </div>
         <div class="muted small foot">
-          <span><Icon name="chart" size="12" /> {{ l.clicks }} scans</span>
+          <span v-if="l.type === 'wifi'">Not tracked</span>
+          <span v-else><Icon name="chart" size="12" /> {{ l.clicks }} scans</span>
           <span>{{ formatDate(l.created_at) }}</span>
         </div>
       </div>
@@ -125,6 +128,7 @@ async function copy(link) {
 .dest { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .dest svg { flex: none; }
 .tags { margin-top: 4px; }
+.icon-badge { padding: 0 6px; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
 .qr-card { padding: 12px; display: grid; gap: 12px; transition: border-color 0.12s; }
 .qr-card:hover { border-color: var(--border-strong); }

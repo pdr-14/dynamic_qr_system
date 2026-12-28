@@ -38,7 +38,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
   animation: fade 0.15s ease-out;
 }
 .dialog {
-  max-width: 100%; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto;
+  max-width: calc(100vw - 32px); min-width: 0; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--card); border: 1px solid var(--border); border-radius: 14px;
   box-shadow: var(--shadow-lg); animation: rise 0.18s ease-out;

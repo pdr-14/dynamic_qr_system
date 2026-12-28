@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { api, copyText, downloadBlob } from '../api'
 import { toast } from '../toast'
 import { formatSize } from '../useLinkList'
+import { destinationIcon, destinationLabel, isStatic } from '../linkTypes'
 import Icon from './Icon.vue'
 import Modal from './Modal.vue'
 import QrThumb from './QrThumb.vue'
@@ -29,19 +30,29 @@ async function copy() {
     <div class="stack">
       <QrThumb :link="link" :size="640" class="big" />
       <div class="info">
-        <div class="row line">
+        <div v-if="link.type !== 'wifi'" class="row line">
           <span class="muted small label">Short URL</span>
           <a :href="link.short_url" target="_blank" rel="noopener" class="mono small grow truncate link">{{ link.short_url }}</a>
           <button class="btn ghost icon" title="Copy" @click="copy"><Icon name="copy" size="14" /></button>
         </div>
         <div class="row line">
-          <span class="muted small label">{{ link.file ? 'File' : 'Destination' }}</span>
+          <span class="muted small label">Opens</span>
+          <Icon :name="destinationIcon(link)" size="14" class="muted" />
           <a v-if="link.file" :href="link.short_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.file.name }} <span class="muted">· {{ formatSize(link.file.size) }}</span></a>
-          <a v-else :href="link.target_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.target_url }}</a>
+          <a v-else-if="link.type === 'url'" :href="link.target_url" target="_blank" rel="noopener" class="small grow truncate">{{ link.target_url }}</a>
+          <span v-else class="small grow truncate">{{ destinationLabel(link) }}</span>
         </div>
         <div class="row line">
           <span class="muted small label">QR contains</span>
-          <span class="small grow">{{ link.qr_style?.encode === 'direct' ? 'Destination URL (static, not tracked)' : 'Short link (dynamic)' }}</span>
+          <span class="small grow">{{ isStatic(link) ? 'The content itself (static, not tracked)' : 'Short link (dynamic)' }}</span>
+        </div>
+        <div v-if="link.has_password || link.expires_at" class="row line">
+          <span class="muted small label">Access</span>
+          <span class="small grow">
+            <template v-if="link.has_password">Password protected</template>
+            <template v-if="link.has_password && link.expires_at"> · </template>
+            <template v-if="link.expires_at">{{ link.expired ? 'Expired' : 'Expires' }} {{ new Date(link.expires_at).toLocaleString() }}</template>
+          </span>
         </div>
         <div v-if="link.tags?.length" class="row line">
           <span class="muted small label">Tags</span>
@@ -49,8 +60,8 @@ async function copy() {
         </div>
         <div class="row line">
           <span class="muted small label">Scans</span>
-          <span class="small grow">{{ link.clicks }}</span>
-          <span class="badge" :class="{ on: link.active }">{{ link.active ? 'Active' : 'Paused' }}</span>
+          <span class="small grow">{{ link.type === 'wifi' ? 'Not tracked' : link.clicks }}</span>
+          <span class="badge" :class="{ on: link.active && !link.expired }">{{ !link.active ? 'Paused' : link.expired ? 'Expired' : 'Active' }}</span>
         </div>
       </div>
       <div class="row dl">

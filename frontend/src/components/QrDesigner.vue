@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { api, downloadBlob } from '../api'
 import { toast } from '../toast'
 import FillPicker from './FillPicker.vue'
+import { DIRECT_LABEL, encodedData } from '../linkTypes'
 
 const props = defineProps({ link: { type: Object, required: true } })
 const emit = defineEmits(['saved'])
@@ -90,11 +91,10 @@ const scanWarning = computed(() => {
   return ''
 })
 
-// What the code contains: the short link (dynamic, default) or the destination URL (static).
-// Links that serve an uploaded file always use the short link.
-const qrData = computed(() =>
-  style.encode === 'direct' && !props.link.file ? props.link.target_url : props.link.short_url,
-)
+// What the code contains: the short link (dynamic, default) or the content itself (static).
+// Files and link pages always use the short link; Wi-Fi always holds the network details.
+const qrData = computed(() => encodedData(props.link, style.encode))
+const directLabel = computed(() => DIRECT_LABEL[props.link.type])
 
 // ---- live preview (debounced) ----
 let timer
@@ -188,21 +188,25 @@ function presetSwatch(p) {
 <template>
   <div class="designer">
     <section class="card stack controls">
-      <div v-if="!link.file" class="stack tight">
+      <div v-if="directLabel" class="stack tight">
         <h3>QR content</h3>
-        <div class="segmented">
+        <div class="segmented wrap">
           <button type="button" :class="{ on: style.encode === 'short' }" @click="style.encode = 'short'">Short link</button>
-          <button type="button" :class="{ on: style.encode === 'direct' }" @click="style.encode = 'direct'">Destination URL</button>
+          <button type="button" :class="{ on: style.encode === 'direct' }" @click="style.encode = 'direct'">{{ directLabel }}</button>
         </div>
         <p class="muted small hint">
           <template v-if="style.encode === 'short'">
-            <strong>Recommended.</strong> The code contains your short link, so you can change the destination after printing and see scan stats.
+            <strong>Recommended.</strong> The code contains your short link, so you can change what it opens after printing and see scan stats.
           </template>
           <template v-else>
-            The code contains the destination URL itself. Scans never reach this server, but printed codes <strong>cannot be edited</strong> later and scans are <strong>not tracked</strong>.
+            The code contains the {{ directLabel.toLowerCase() }} itself. Scans never reach this server, but printed codes <strong>cannot be edited</strong> later and scans are <strong>not tracked</strong>.
           </template>
         </p>
       </div>
+      <p v-else-if="link.type === 'wifi'" class="muted small hint">
+        Wi-Fi codes contain the network name and password, so phones can join straight from the camera.
+        If you print it publicly, use a separate guest network.
+      </p>
 
       <div>
         <h3>Presets</h3>
@@ -297,7 +301,7 @@ function presetSwatch(p) {
       </div>
       <p v-if="renderError" class="error">{{ renderError }}</p>
       <p v-else-if="scanWarning" class="warn">⚠ {{ scanWarning }}</p>
-      <p v-else class="muted small center">Encodes <span class="mono">{{ qrData }}</span></p>
+      <p v-else class="muted small center encodes">Encodes <span class="mono">{{ qrData }}</span></p>
 
       <button class="btn primary full" :disabled="saving || !dirty" @click="save">
         {{ saving ? 'Saving…' : dirty ? 'Save design' : 'Design saved' }}
@@ -354,6 +358,8 @@ function presetSwatch(p) {
 .hint { margin: 0; max-width: 62ch; }
 .hint strong { color: var(--text); font-weight: 500; }
 .center { text-align: center; word-break: break-all; margin: 0; }
+.encodes { white-space: pre-line; max-height: 7.5em; overflow: auto; }
+.segmented.wrap { flex-wrap: wrap; align-self: start; justify-self: start; }
 .full { width: 100%; }
 .dl { flex-wrap: nowrap; gap: 8px; }
 .size { width: auto; }

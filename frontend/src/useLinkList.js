@@ -72,10 +72,7 @@ export function useLinkList(kind) {
   }
 }
 
-/** Short text for where a link goes: the file name, or the destination host. */
-export function destinationLabel(link) {
-  return link.file ? link.file.name : hostOf(link.target_url)
-}
+export { destinationLabel, destinationIcon } from './linkTypes'
 
 export function formatSize(bytes) {
   if (bytes == null) return ''

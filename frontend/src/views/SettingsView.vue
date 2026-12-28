@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { api, auth } from '../api'
+import { api, auth, copyText, downloadBlob } from '../api'
 import { toast } from '../toast'
 import Icon from '../components/Icon.vue'
 import { setTheme, themePref } from '../theme'
@@ -76,13 +76,129 @@ async function changePassword() {
     pwBusy.value = false
   }
 }
+
+// ---------------------------------------------------------------- API keys
+const keys = ref([])
+const keyName = ref('')
+const keyBusy = ref(false)
+const newKey = ref(null) // { name, key } shown once
+const revoking = ref(null)
+
+async function loadKeys() {
+  try { keys.value = await api('keys') } catch { /* handled in api() */ }
+}
+loadKeys()
+
+async function createKey() {
+  if (!keyName.value.trim()) return
+  keyBusy.value = true
+  try {
+    const k = await api('keys', { method: 'POST', body: { name: keyName.value.trim() } })
+    newKey.value = k
+    keyName.value = ''
+    loadKeys()
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    keyBusy.value = false
+  }
+}
+async function revokeKey(k) {
+  try {
+    await api(`keys/${k.id}`, { method: 'DELETE' })
+    revoking.value = null
+    toast(`“${k.name}” revoked`)
+    loadKeys()
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+async function copyKey() {
+  toast((await copyText(newKey.value.key)) ? 'Key copied' : 'Copy failed')
+}
+const apiBase = computed(() => `${serverInfo.value?.base_url || location.origin}/api`)
+
+// ---------------------------------------------------------------- backup & restore
+const backupBusy = ref(false)
+const restoreFile = ref(null)
+const restoreBusy = ref(false)
+
+async function downloadBackup() {
+  backupBusy.value = true
+  try {
+    const blob = await api('backup', { blob: true })
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')
+    downloadBlob(blob, `dynamic-qr-backup-${stamp}.zip`)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    backupBusy.value = false
+  }
+}
+function pickRestore(e) {
+  restoreFile.value = e.target.files?.[0] || null
+  e.target.value = ''
+}
+async function restore() {
+  restoreBusy.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', restoreFile.value)
+    const r = await api('restore', { method: 'POST', body: fd })
+    auth.set(r.token)
+    restoreFile.value = null
+    toast(`Restored ${r.links} links and ${r.files} files`)
+    loadKeys()
+    loadServerInfo(true)
+  } catch (e) {
+    toast(e.message, 'err')
+  } finally {
+    restoreBusy.value = false
+  }
+}
+
+// ---------------------------------------------------------------- CSV
+const importKind = ref('link')
+const importBusy = ref(false)
+const importResult = ref(null)
+
+async function exportCsv() {
+  try {
+    const blob = await api('export.csv', { blob: true })
+    downloadBlob(blob, `links-${new Date().toISOString().slice(0, 10)}.csv`)
+  } catch (e) {
+    toast(e.message, 'err')
+  }
+}
+async function importCsv(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file) return
+  importBusy.value = true
+  importResult.value = null
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('kind', importKind.value)
+    importResult.value = await api('import', { method: 'POST', body: fd })
+    toast(`Imported ${importResult.value.created} link${importResult.value.created === 1 ? '' : 's'}`)
+  } catch (err) {
+    toast(err.message, 'err')
+  } finally {
+    importBusy.value = false
+  }
+}
+
+function formatWhen(iso) {
+  return iso ? new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'Never'
+}
 </script>
 
 <template>
   <div class="page-head">
     <div class="grow">
       <h1>Settings</h1>
-      <p>Appearance, the public address used in links, and your admin password.</p>
+      <p>Appearance, public address, password, API keys and your data.</p>
     </div>
   </div>
 
@@ -183,6 +299,109 @@ async function changePassword() {
         </div>
       </form>
     </section>
+
+    <!-- API keys -->
+    <section class="card section wide">
+      <header class="sec-head">
+        <span class="sec-icon"><Icon name="code" size="16" /></span>
+        <div>
+          <h2>API keys</h2>
+          <p class="muted small">
+            Let other software create and manage links. Send the key as <code>Authorization: Bearer &lt;key&gt;</code>
+            to <span class="mono">{{ apiBase }}</span>. Docs: <a class="link" href="api/docs" target="_blank" rel="noopener">/api/docs</a>.
+            Keys can't change the password, manage keys or touch backups.
+          </p>
+        </div>
+      </header>
+
+      <div v-if="newKey" class="new-key">
+        <div class="small"><strong>{{ newKey.name }}</strong>: copy this key now. It won't be shown again.</div>
+        <div class="row tight nowrap">
+          <code class="mono key grow">{{ newKey.key }}</code>
+          <button type="button" class="btn sm" @click="copyKey"><Icon name="copy" size="14" /> Copy</button>
+          <button type="button" class="btn sm ghost" @click="newKey = null">Done</button>
+        </div>
+      </div>
+
+      <form class="row tight nowrap" @submit.prevent="createKey">
+        <input v-model="keyName" type="text" maxlength="60" placeholder="Key name, e.g. Website, POS, Zapier" aria-label="Key name" />
+        <button class="btn primary" :disabled="keyBusy || !keyName.trim()"><Icon name="plus" size="14" /> Create key</button>
+      </form>
+
+      <div v-if="keys.length" class="key-list">
+        <div v-for="k in keys" :key="k.id" class="key-row">
+          <div class="grow">
+            <div class="small"><strong>{{ k.name }}</strong> <span class="mono muted">{{ k.prefix }}…</span></div>
+            <div class="muted small">Created {{ formatWhen(k.created_at) }} · Last used {{ formatWhen(k.last_used_at) }}</div>
+          </div>
+          <template v-if="revoking === k.id">
+            <button type="button" class="btn sm ghost" @click="revoking = null">Cancel</button>
+            <button type="button" class="btn sm danger-solid" @click="revokeKey(k)">Revoke</button>
+          </template>
+          <button v-else type="button" class="btn sm danger" @click="revoking = k.id">Revoke</button>
+        </div>
+      </div>
+      <p v-else class="muted small hint">No API keys yet.</p>
+    </section>
+
+    <!-- Backup -->
+    <section class="card section">
+      <header class="sec-head">
+        <span class="sec-icon"><Icon name="archive" size="16" /></span>
+        <div>
+          <h2>Backup &amp; restore</h2>
+          <p class="muted small">One zip with every link, QR design, logo, uploaded file and click. Keep a copy somewhere safe.</p>
+        </div>
+      </header>
+      <div class="row actions start">
+        <button type="button" class="btn primary" :disabled="backupBusy" @click="downloadBackup">
+          <Icon name="download" size="14" /> {{ backupBusy ? 'Preparing…' : 'Download backup' }}
+        </button>
+        <label class="btn">
+          <Icon name="upload" size="14" /> Restore from backup…
+          <input type="file" accept=".zip,application/zip" hidden @change="pickRestore" />
+        </label>
+      </div>
+      <div v-if="restoreFile" class="notice small">
+        <Icon name="alert" size="14" />
+        <div class="grow stack-sm">
+          <span>Restoring <strong>{{ restoreFile.name }}</strong> replaces <strong>everything</strong> here with the backup, including the admin password saved in it.</span>
+          <div class="row tight">
+            <button type="button" class="btn sm" :disabled="restoreBusy" @click="restoreFile = null">Cancel</button>
+            <button type="button" class="btn sm danger-solid" :disabled="restoreBusy" @click="restore">{{ restoreBusy ? 'Restoring…' : 'Replace everything' }}</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CSV -->
+    <section class="card section">
+      <header class="sec-head">
+        <span class="sec-icon"><Icon name="table" size="16" /></span>
+        <div>
+          <h2>Import &amp; export</h2>
+          <p class="muted small">Spreadsheet (CSV) of all links. To import, use a <code>url</code> column, plus optional <code>title</code>, <code>slug</code> and <code>tags</code>.</p>
+        </div>
+      </header>
+      <div class="row actions start">
+        <button type="button" class="btn" @click="exportCsv"><Icon name="download" size="14" /> Export CSV</button>
+        <div class="segmented" role="radiogroup" aria-label="Import as">
+          <button type="button" :class="{ on: importKind === 'link' }" @click="importKind = 'link'">As short links</button>
+          <button type="button" :class="{ on: importKind === 'qr' }" @click="importKind = 'qr'">As QR codes</button>
+        </div>
+        <label class="btn" :class="{ disabled: importBusy }">
+          <Icon name="upload" size="14" /> {{ importBusy ? 'Importing…' : 'Import CSV…' }}
+          <input type="file" accept=".csv,text/csv" hidden :disabled="importBusy" @change="importCsv" />
+        </label>
+      </div>
+      <div v-if="importResult" class="current small">
+        <span><strong>{{ importResult.created }}</strong> created<template v-if="importResult.skipped.length">, <strong>{{ importResult.skipped.length }}</strong> skipped</template>.</span>
+        <ul v-if="importResult.skipped.length" class="skipped muted">
+          <li v-for="s in importResult.skipped.slice(0, 20)" :key="s.row">Row {{ s.row }}: {{ s.error }}</li>
+          <li v-if="importResult.skipped.length > 20">…and {{ importResult.skipped.length - 20 }} more</li>
+        </ul>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -229,6 +448,21 @@ async function changePassword() {
 .notice svg { color: var(--warn); flex: none; margin-top: 2px; }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .actions { justify-content: flex-end; }
+.actions.start { justify-content: flex-start; gap: 10px; }
+.tight { gap: 8px; }
+.nowrap { flex-wrap: nowrap; }
+.sec-head code, .section p code { font-family: var(--mono); font-size: 0.75rem; }
+.new-key {
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: 12px;
+  background: var(--ok-soft); border: 1px solid color-mix(in srgb, var(--ok) 30%, transparent);
+}
+.key { padding: 7px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); font-size: 0.78rem; word-break: break-all; }
+.key-list { display: grid; border: 1px solid var(--border); border-radius: 12px; }
+.key-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; }
+.key-row + .key-row { border-top: 1px solid var(--border); }
+.stack-sm { display: grid; gap: 8px; }
+.skipped { margin: 6px 0 0; padding-left: 18px; }
+label.btn.disabled { opacity: 0.5; pointer-events: none; }
 .hint { margin: 0; }
 .hint code { font-family: var(--mono); font-size: 0.75rem; }
 @media (max-width: 640px) {

@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { api, copyText } from '../api'
 import { toast } from '../toast'
 import { formatDate, hostOf, stripScheme, useLinkList } from '../useLinkList'
+import { destinationIcon, destinationLabel } from '../linkTypes'
 import Icon from '../components/Icon.vue'
 import CreateLinkDialog from '../components/CreateLinkDialog.vue'
 import ConfirmDeleteDialog from '../components/ConfirmDeleteDialog.vue'
@@ -20,6 +21,10 @@ function edit(link) {
 }
 async function onCreated(link) {
   creating.value = false
+  if (link.type === 'page') {
+    toast('Link page created. Add your buttons.')
+    return edit(link)
+  }
   links.value.unshift(link)
   highlight.value = link.id
   loadOverview()
@@ -49,7 +54,7 @@ async function makeQr(link) {
   <div class="page-head">
     <div class="grow">
       <h1>Short Links</h1>
-      <p>Short, editable URLs with click analytics.</p>
+      <p>Short, editable links and link pages with click analytics.</p>
     </div>
     <button class="btn primary" @click="creating = true"><Icon name="plus" /> New short link</button>
   </div>
@@ -58,7 +63,7 @@ async function makeQr(link) {
     <div class="toolbar row">
       <div class="search-box grow">
         <Icon name="search" size="15" />
-        <input v-model="query" type="search" placeholder="Search by title, tag, file, slug or URL…" />
+        <input v-model="query" type="search" placeholder="Search titles, tags, files, numbers, URLs…" />
       </div>
     </div>
     <div v-if="tags.length" class="tag-filter">
@@ -99,16 +104,19 @@ async function makeQr(link) {
               </div>
             </td>
             <td class="hide-sm cell-dest">
-              <a v-if="l.file" :href="l.short_url" target="_blank" rel="noopener" class="muted dest file" :title="l.file.name">
-                <Icon :name="l.file.mime === 'application/pdf' ? 'file' : 'image'" size="13" />
-                <span class="truncate">{{ l.file.name }}</span>
-              </a>
-              <a v-else :href="l.target_url" target="_blank" rel="noopener" class="muted truncate dest" :title="l.target_url">
+              <a v-if="l.type === 'url'" :href="l.target_url" target="_blank" rel="noopener" class="muted truncate dest" :title="l.target_url">
                 {{ hostOf(l.target_url) }}<span class="path">{{ l.target_url.replace(/^https?:\/\/[^/]+/, '') }}</span>
+              </a>
+              <a v-else :href="l.short_url" target="_blank" rel="noopener" class="muted dest file" :title="destinationLabel(l)">
+                <Icon :name="destinationIcon(l)" size="13" />
+                <span class="truncate">{{ destinationLabel(l) }}</span>
               </a>
             </td>
             <td class="num">{{ l.clicks }}</td>
-            <td class="hide-sm"><span class="badge" :class="{ on: l.active }">{{ l.active ? 'Active' : 'Paused' }}</span></td>
+            <td class="hide-sm">
+              <span class="badge" :class="{ on: l.active && !l.expired }">{{ !l.active ? 'Paused' : l.expired ? 'Expired' : 'Active' }}</span>
+              <Icon v-if="l.has_password" name="lock" size="12" class="muted lock" title="Password protected" />
+            </td>
             <td class="hide-md muted">{{ formatDate(l.created_at) }}</td>
             <td class="right">
               <div class="actions">
@@ -136,6 +144,7 @@ async function makeQr(link) {
   scrollbar-width: none;
 }
 .row-tags { margin-top: 4px; }
+.lock { vertical-align: middle; margin-left: 4px; }
 .dest.file { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .dest.file svg { flex: none; }
 .table-wrap { overflow-x: auto; }
